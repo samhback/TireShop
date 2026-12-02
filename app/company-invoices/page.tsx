@@ -188,11 +188,14 @@ export default async function CompanyInvoicesPage({
                       <p>
                         {statement.invoices.length} invoice
                         {statement.invoices.length === 1 ? "" : "s"} |{" "}
-                        {statement.rangeStart && statement.rangeEnd
-                          ? `${formatDate(statement.rangeStart)} - ${formatDate(
-                              statement.rangeEnd,
-                            )}`
-                          : "All unpaid"}
+                        {isPaid ? "Paid in full" : "Payment outstanding"}
+                        {statement.rangeStart && statement.rangeEnd ? (
+                          <>
+                            {" | "}
+                            {formatDate(statement.rangeStart)} -{" "}
+                            {formatDate(statement.rangeEnd)}
+                          </>
+                        ) : null}
                       </p>
                       <Link
                         className="secondary-link-button inline-action-link"
