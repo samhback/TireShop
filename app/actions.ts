@@ -14,6 +14,10 @@ import { normalizeUsername } from "@/lib/usernames";
 import { parseInvoiceDate } from "@/lib/invoiceDate";
 import { pushInvoiceToQuickBooks } from "@/lib/quickbooks";
 import {
+  lockCompanyStatement,
+  syncCompanyStatementPayment,
+} from "@/lib/companyStatement";
+import {
   REGULAR_TIRE_DISPOSAL_DESCRIPTION,
   SEMI_TIRE_DISPOSAL_DESCRIPTION,
   getSalesTaxRate,
@@ -2927,6 +2931,7 @@ export async function markInvoicePaid(formData: FormData) {
       paidAt: true,
       total: true,
       customerId: true,
+      companyInvoiceId: true,
     },
   });
 
@@ -2934,14 +2939,15 @@ export async function markInvoicePaid(formData: FormData) {
     redirect(`/invoices/${invoiceId}?error=payment`);
   }
 
-  if (invoice.status === "paid" && invoice.paidAt) {
-    redirect(`/invoices/${invoice.id}?paid=1`);
-  }
-
   await prisma.$transaction(async (tx) => {
-    await tx.invoice.update({
+    if (invoice.companyInvoiceId !== null) {
+      await lockCompanyStatement(tx, invoice.companyInvoiceId);
+    }
+
+    const updated = await tx.invoice.updateMany({
       where: {
         id: invoice.id,
+        status: { not: "paid" },
       },
       data: {
         status: "paid",
@@ -2950,32 +2956,38 @@ export async function markInvoicePaid(formData: FormData) {
       },
     });
 
-    const payment = await tx.payment.create({
-      data: {
-        invoiceId: invoice.id,
-        customerId: invoice.customerId,
-        amount: invoice.total,
-        method: paymentMethod,
-        purpose: paymentPurpose,
-        receivedByUsername: employee,
-      },
-    });
-
-    if (paymentPurpose !== "invoice") {
-      await tx.customerAccountEntry.create({
+    if (updated.count > 0) {
+      const payment = await tx.payment.create({
         data: {
-          customerId: invoice.customerId,
           invoiceId: invoice.id,
-          paymentId: payment.id,
-          entryType:
-            paymentPurpose === "account"
-              ? "payment_on_account"
-              : paymentPurpose,
+          customerId: invoice.customerId,
           amount: invoice.total,
-          description: `Payment recorded as ${paymentPurpose.replace("_", " ")}.`,
-          createdBy: employee,
+          method: paymentMethod,
+          purpose: paymentPurpose,
+          receivedByUsername: employee,
         },
       });
+
+      if (paymentPurpose !== "invoice") {
+        await tx.customerAccountEntry.create({
+          data: {
+            customerId: invoice.customerId,
+            invoiceId: invoice.id,
+            paymentId: payment.id,
+            entryType:
+              paymentPurpose === "account"
+                ? "payment_on_account"
+                : paymentPurpose,
+            amount: invoice.total,
+            description: `Payment recorded as ${paymentPurpose.replace("_", " ")}.`,
+            createdBy: employee,
+          },
+        });
+      }
+    }
+
+    if (invoice.companyInvoiceId !== null) {
+      await syncCompanyStatementPayment(tx, invoice.companyInvoiceId);
     }
   });
 
@@ -3456,33 +3468,41 @@ export async function markCompanyStatementPaid(formData: FormData) {
     redirect(`/company-invoices/${statementId || ""}?error=payment`);
   }
 
-  const statement = await prisma.companyInvoice.findUnique({
-    where: { id: statementId },
-    select: {
-      id: true,
-      status: true,
-      invoices: {
-        select: {
-          id: true,
-          status: true,
-          total: true,
-          customerId: true,
+  const found = await prisma.$transaction(async (tx) => {
+    await lockCompanyStatement(tx, statementId);
+
+    const statement = await tx.companyInvoice.findUnique({
+      where: { id: statementId },
+      select: {
+        id: true,
+        status: true,
+        invoices: {
+          select: {
+            id: true,
+            status: true,
+            total: true,
+            customerId: true,
+          },
         },
       },
-    },
-  });
+    });
 
-  if (!statement) {
-    redirect(`/company-invoices/${statementId}?error=payment`);
-  }
+    if (!statement) return false;
 
-  if (statement.status === "paid") {
-    redirect(`/company-invoices/${statement.id}?paid=1`);
-  }
+    if (statement.status === "paid") return true;
 
-  const paidAt = new Date();
+    // Older statements may still be unpaid after all their invoices were paid
+    // individually. Reconcile without claiming a new payment was received.
+    if (
+      statement.invoices.length > 0 &&
+      statement.invoices.every((invoice) => invoice.status === "paid")
+    ) {
+      await syncCompanyStatementPayment(tx, statement.id);
+      return true;
+    }
 
-  await prisma.$transaction(async (tx) => {
+    const paidAt = new Date();
+
     await tx.companyInvoice.update({
       where: { id: statement.id },
       data: {
@@ -3520,9 +3540,14 @@ export async function markCompanyStatementPaid(formData: FormData) {
         },
       });
     }
+    return true;
   });
 
-  redirect(`/company-invoices/${statement.id}?paid=1`);
+  if (!found) {
+    redirect(`/company-invoices/${statementId}?error=payment`);
+  }
+
+  redirect(`/company-invoices/${statementId}?paid=1`);
 }
 
 export async function deleteCompanyStatement(formData: FormData) {

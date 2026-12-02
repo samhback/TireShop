@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getEmployeeSession } from "@/lib/session";
 import { SHOP } from "@/lib/shop";
 import { formatInvoiceDate, invoiceDateInputValue } from "@/lib/invoiceDate";
+import { statementPaymentSummary } from "@/lib/companyStatement";
 import {
   agingBucket,
   decimal,
@@ -105,7 +106,8 @@ export default async function StatementPrintPage({
   );
   const pastDue = pastDueTotal(pastDueInvoices);
   const pastDueGroups = groupPastDueByStatement(pastDueInvoices);
-  const balanceDue = decimal(statement.total) + pastDue;
+  const payment = statementPaymentSummary(statement.invoices);
+  const balanceDue = payment.balanceDue + pastDue;
 
   // The "statement + invoices" print appends a copy of every invoice being
   // billed, so the past due ones belong there too — otherwise the customer gets
@@ -118,6 +120,7 @@ export default async function StatementPrintPage({
   // the +30/+60/+90 columns always read zero no matter how far behind they are.
   const aging = { current: 0, d30: 0, d60: 0, d90: 0 };
   for (const invoice of [...statement.invoices, ...pastDueInvoices]) {
+    if ("status" in invoice && invoice.status === "paid") continue;
     const bucket = agingBucket(
       new Date(`${invoiceDateInputValue(invoice)}T00:00:00.000Z`),
       statement.statementDate,
@@ -196,7 +199,7 @@ export default async function StatementPrintPage({
                   <tr className="statement-subrow">
                     <td colSpan={4}>{vehicleUnit(invoice.vehicle)}</td>
                     <td className="statement-balance" colSpan={3}>
-                      INV Balance Due : ${amount(invoice.total)}
+                      INV Balance Due : ${amount(invoice.status === "paid" ? 0 : invoice.total)}
                     </td>
                   </tr>
                   {invoice.lineItems.map((item) => (
@@ -273,8 +276,8 @@ export default async function StatementPrintPage({
 
           <div className="statement-totals">
             <div>
-              <span>Total Invoice(s) :</span>
-              <strong>{amount(statement.total)}</strong>
+              <span>Invoice Balance Due :</span>
+              <strong>{amount(payment.balanceDue)}</strong>
             </div>
             {pastDue > 0 ? (
               <div>

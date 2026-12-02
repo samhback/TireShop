@@ -9,8 +9,8 @@ import { DeleteButton } from "@/app/DeleteButton";
 import { prisma } from "@/lib/prisma";
 import { getEmployeeSession } from "@/lib/session";
 import { formatInvoiceDate } from "@/lib/invoiceDate";
+import { statementPaymentSummary } from "@/lib/companyStatement";
 import {
-  decimal,
   fetchPastDueInvoices,
   groupPastDueByStatement,
   invoiceLabor,
@@ -98,10 +98,11 @@ export default async function CompanyStatementPage({
   );
   const pastDue = pastDueTotal(pastDueInvoices);
   const pastDueGroups = groupPastDueByStatement(pastDueInvoices);
-  const balanceDue = decimal(statement.total) + pastDue;
+  const payment = statementPaymentSummary(statement.invoices);
+  const balanceDue = payment.balanceDue + pastDue;
 
   const query = await searchParams;
-  const isPaid = statement.status === "paid";
+  const isPaid = statement.status === "paid" || payment.isPaid;
 
   return (
     <main className="placeholder-shell">
@@ -186,7 +187,7 @@ export default async function CompanyStatementPage({
             <h2>${money(balanceDue)}</h2>
             {pastDue > 0 ? (
               <p>
-                This statement: ${money(statement.total)} | Past due: $
+                This statement: ${money(payment.balanceDue)} | Past due: $
                 {money(pastDue)}
               </p>
             ) : null}
@@ -251,7 +252,7 @@ export default async function CompanyStatementPage({
                       <td>${money(invoiceParts(invoice.lineItems))}</td>
                       <td>${money(invoiceLabor(invoice.lineItems))}</td>
                       <td>${money(invoice.taxAmount)}</td>
-                      <td>${money(invoice.total)}</td>
+                      <td>${money(invoice.status === "paid" ? 0 : invoice.total)}</td>
                     </tr>
                     {invoice.lineItems.map((item) => (
                       <tr className="statement-linerow" key={item.id}>
@@ -271,7 +272,7 @@ export default async function CompanyStatementPage({
               <tfoot>
                 <tr>
                   <td colSpan={6}>This Statement</td>
-                  <td>${money(statement.total)}</td>
+                  <td>${money(payment.balanceDue)}</td>
                 </tr>
               </tfoot>
             </table>

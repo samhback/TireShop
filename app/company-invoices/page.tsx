@@ -4,6 +4,7 @@ import { FileStack } from "lucide-react";
 import { createCompanyStatement } from "@/app/actions";
 import { prisma } from "@/lib/prisma";
 import { getEmployeeSession } from "@/lib/session";
+import { statementPaymentSummary } from "@/lib/companyStatement";
 
 type CompanyInvoicesPageProps = {
   searchParams?: Promise<{
@@ -47,7 +48,7 @@ export default async function CompanyInvoicesPage({
       where: hasCompanyFilter ? { companyId: filterCompanyId } : {},
       include: {
         company: { select: { name: true } },
-        _count: { select: { invoices: true } },
+        invoices: { select: { status: true, total: true } },
       },
       orderBy: { statementDate: "desc" },
       // One company's full history should be reachable; the unfiltered feed
@@ -80,7 +81,9 @@ export default async function CompanyInvoicesPage({
         ) : null}
         {query?.error === "none" ? (
           <p className="error">
-            That company has no unpaid company-car invoices for that selection.
+            No new unpaid company-car invoices match that selection. Invoices
+            already on a statement are excluded; open an existing statement below
+            to view or print it.
           </p>
         ) : null}
         {query?.error === "range" ? (
@@ -170,44 +173,48 @@ export default async function CompanyInvoicesPage({
           </div>
           {statements.length > 0 ? (
             <div className="search-results">
-              {statements.map((statement) => (
-                <article className="search-result-card" key={statement.id}>
-                  <div>
-                    <span className="role-label">{statement.status}</span>
-                    {statement.status !== "paid" &&
-                    statement.statementDate < pastDueBefore ? (
-                      <span className="line-badge">Past due</span>
-                    ) : null}
-                    <h2>{statement.company.name}</h2>
-                    <p>
-                      {statement._count.invoices} invoice
-                      {statement._count.invoices === 1 ? "" : "s"} |{" "}
-                      {statement.rangeStart && statement.rangeEnd
-                        ? `${formatDate(statement.rangeStart)} - ${formatDate(
-                            statement.rangeEnd,
-                          )}`
-                        : "All unpaid"}
-                    </p>
-                    <Link
-                      className="secondary-link-button inline-action-link"
-                      href={`/company-invoices/${statement.id}`}
-                    >
-                      Open Statement
-                    </Link>
-                  </div>
+              {statements.map((statement) => {
+                const payment = statementPaymentSummary(statement.invoices);
+                const isPaid = statement.status === "paid" || payment.isPaid;
+                return (
+                  <article className="search-result-card" key={statement.id}>
+                    <div>
+                      <span className="role-label">{isPaid ? "paid" : statement.status}</span>
+                      {!isPaid &&
+                      statement.statementDate < pastDueBefore ? (
+                        <span className="line-badge">Past due</span>
+                      ) : null}
+                      <h2>{statement.company.name}</h2>
+                      <p>
+                        {statement.invoices.length} invoice
+                        {statement.invoices.length === 1 ? "" : "s"} |{" "}
+                        {statement.rangeStart && statement.rangeEnd
+                          ? `${formatDate(statement.rangeStart)} - ${formatDate(
+                              statement.rangeEnd,
+                            )}`
+                          : "All unpaid"}
+                      </p>
+                      <Link
+                        className="secondary-link-button inline-action-link"
+                        href={`/company-invoices/${statement.id}`}
+                      >
+                        Open Statement
+                      </Link>
+                    </div>
 
-                  <div className="inventory-metrics">
-                    <span>
-                      Balance Due
-                      <strong>${money(statement.total)}</strong>
-                    </span>
-                    <span>
-                      Statement Date
-                      <strong>{formatDate(statement.statementDate)}</strong>
-                    </span>
-                  </div>
-                </article>
-              ))}
+                    <div className="inventory-metrics">
+                      <span>
+                        Balance Due
+                        <strong>${money(payment.balanceDue)}</strong>
+                      </span>
+                      <span>
+                        Statement Date
+                        <strong>{formatDate(statement.statementDate)}</strong>
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className="empty-state">
